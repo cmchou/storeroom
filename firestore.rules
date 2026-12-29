@@ -1,0 +1,24 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 可以新增、修改、刪除的帳號。要多加一個家人，就用逗號再接一個 email。
+    function canEdit() {
+      return request.auth != null
+        && request.auth.token.email in [
+          '改成你的登入email@example.com'
+        ];
+    }
+
+    // 所有人（包含沒登入的家人）都可以看，只有名單上的人可以改
+    match /products/{id} {
+      allow read: if true;
+      allow write: if canEdit();
+    }
+    match /purchases/{id} {
+      allow read: if true;
+      allow write: if canEdit();
+    }
+    // 其他一律拒絕（Firestore 預設）
+  }
+}

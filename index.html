@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>儲藏室</title>
+<meta name="description" content="儲藏室庫存與單價追蹤">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#34556B">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="儲藏室">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <button id="back" class="icon-btn" type="button" aria-label="回庫存" hidden></button>
+  <h1 id="title">儲藏室</h1>
+  <span id="status" class="status" role="status"></span>
+  <a id="gear" class="icon-btn" href="#/settings" aria-label="設定"></a>
+</header>
+<main>
+  <div id="banners"></div>
+  <div id="search-box" hidden><input id="search" type="search" placeholder="找東西" aria-label="找東西" autocomplete="off"></div>
+  <div id="view"><p class="empty">正在打開…</p></div>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<nav aria-label="主選單">
+  <a href="#/" data-page="stock">庫存</a>
+  <button id="scan" type="button">掃條碼</button>
+  <a href="#/price" data-page="price">單價</a>
+</nav>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

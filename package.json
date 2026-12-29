@@ -1,0 +1,20 @@
+{
+  "name": "storeroom",
+  "private": true,
+  "type": "module",
+  "description": "儲藏室庫存與單價追蹤",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node --test tests/core.test.mjs",
+    "test:e2e": "node tests/e2e.mjs && node tests/cloud-offline.mjs",
+    "vendor": "node tools/build-vendor.mjs",
+    "stamp": "node tools/stamp.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/barlow-condensed": "6.0.1",
+    "esbuild": "0.28.2",
+    "firebase": "13.5.1",
+    "playwright": "1.66.1",
+    "zxing-wasm": "3.1.9"
+  }
+}
