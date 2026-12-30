@@ -13,6 +13,14 @@ import {
 const AUTH_HOSTS = ['identitytoolkit.googleapis.com', 'securetoken.googleapis.com'];
 const AUTH_TIMEOUT = 3000;
 const BATCH_LIMIT = 400;
+// Firebase 的帳號一定要長得像 email。家人只要打簡單的帳號，這裡自動補上後面這段（.example 是保留網域，不會是任何人的信箱）
+const ACCOUNT_DOMAIN = '@home.example';
+const toEmail = (name) => {
+  const s = name.trim().toLowerCase();
+  return s.includes('@') ? s : s + ACCOUNT_DOMAIN;
+};
+const toName = (email) => (email.endsWith(ACCOUNT_DOMAIN) ? email.slice(0, -ACCOUNT_DOMAIN.length) : email);
+const ROLE = 'storeroom.editor'; // 記住這支手機上能修改的帳號，離線打開時才知道要不要顯示修改按鈕
 
 /**
  * 地下室常見「有一格訊號但其實不通」。Firebase 開啟時會先向伺服器確認登入，遇到這種網路可能卡上一分鐘，
@@ -56,7 +64,7 @@ const AUTH_ERRORS = {
   'auth/invalid-credential': '帳號或密碼不對',
   'auth/wrong-password': '帳號或密碼不對',
   'auth/user-not-found': '帳號或密碼不對',
-  'auth/invalid-email': '帳號要填 email',
+  'auth/invalid-email': '帳號只能用英文和數字',
   'auth/user-disabled': '這個帳號已經被停用',
   'auth/too-many-requests': '試太多次了，等幾分鐘再試',
   'auth/network-request-failed': '現在連不上網路。登入需要網路；在有網路的地方登入一次之後，到地下室就不用再登入',
@@ -76,17 +84,19 @@ export async function createCloudStore(config) {
 
   const subs = new Set();
   const st = {
-    mode: 'cloud', ready: false, canEdit: false, user: null, online: false, pending: 0, error: '', offlineOk, products: [], purchases: [],
+    mode: 'cloud', ready: false, needLogin: false, canEdit: false, user: null, online: false, pending: 0, error: '', offlineOk, products: [], purchases: [],
   };
   const parts = {
     products: { ready: false, pending: 0, fromCache: true },
     purchases: { ready: false, pending: 0, fromCache: true },
   };
+  let authKnown = false;
   let unsent = false; // 有刪除之類、從文件上看不出來的待送修改
 
   const emit = () => {
     const all = Object.values(parts);
-    st.ready = all.every((p) => p.ready);
+    st.needLogin = authKnown && !st.user;
+    st.ready = st.needLogin || (authKnown && all.every((p) => p.ready));
     st.online = all.every((p) => !p.fromCache);
     st.pending = Math.max(all.reduce((s, p) => s + p.pending, 0), unsent ? 1 : 0);
     const snap = { ...st };
@@ -104,45 +114,72 @@ export async function createCloudStore(config) {
   };
 
   const explain = (e) => {
-    if (e?.code === 'permission-denied') {
-      return st.user
-        ? `雲端不接受這次修改：${st.user.email} 不在可以編輯的名單裡（見設定說明第 5 步）`
-        : '雲端拒絕存取，請檢查 Firestore 規則（見設定說明第 5 步）';
-    }
+    if (e?.code === 'permission-denied') return `雲端不接受這次修改：帳號「${st.user?.name}」不在可以修改的名單裡（見設定說明第 5 步）`;
     return `雲端發生問題：${e?.message || e}`;
   };
 
+  let unsubs = [];
+  /** 登入之後才開始讀資料；登出或換帳號時全部停掉、清空畫面 */
+  const listen = (user) => {
+    unsubs.forEach((stop) => stop());
+    unsubs = [];
+    for (const col of Object.keys(parts)) {
+      st[col] = [];
+      parts[col] = { ready: false, pending: 0, fromCache: true };
+    }
+    if (!user) return;
+    for (const col of Object.keys(parts)) {
+      unsubs.push(onSnapshot(
+        collection(db, col),
+        { includeMetadataChanges: true },
+        (snap) => {
+          st[col] = snap.docs.map((d) => ({ ...d.data({ serverTimestamps: 'none' }), id: d.id }));
+          parts[col] = {
+            ready: true,
+            pending: snap.docs.filter((d) => d.metadata.hasPendingWrites).length,
+            fromCache: snap.metadata.fromCache,
+          };
+          emit();
+        },
+        (e) => {
+          // 雲端說不能看，就連手機裡存的也不要再顯示
+          if (e?.code === 'permission-denied') st[col] = [];
+          parts[col] = { ready: true, pending: 0, fromCache: true };
+          st.error = e?.code === 'permission-denied'
+            ? `帳號「${st.user?.name}」還沒有看庫存的權限，請檢查 Firestore 規則（見設定說明第 5 步）`
+            : explain(e);
+          emit();
+        },
+      ));
+    }
+    // 能不能修改由 firestore.rules 決定：讀得到 access/editor 的帳號就能修改（這份文件不需要真的存在）
+    const setRole = (ok) => {
+      st.canEdit = ok;
+      if (ok) localStorage.setItem(ROLE, user.uid);
+      else localStorage.removeItem(ROLE);
+      emit();
+    };
+    unsubs.push(onSnapshot(
+      doc(db, 'access', 'editor'),
+      { includeMetadataChanges: true },
+      (snap) => !snap.metadata.fromCache && setRole(true),
+      (e) => e?.code === 'permission-denied' && setRole(false),
+    ));
+  };
+
   onAuthStateChanged(auth, (user) => {
-    st.user = user ? { email: user.email } : null;
-    st.canEdit = !!user;
+    authKnown = true;
+    st.user = user ? { email: user.email, name: toName(user.email) } : null;
+    st.canEdit = !!user && localStorage.getItem(ROLE) === user.uid;
+    st.error = '';
+    listen(user);
     watchUnsent();
     emit();
   });
 
-  for (const col of ['products', 'purchases']) {
-    onSnapshot(
-      collection(db, col),
-      { includeMetadataChanges: true },
-      (snap) => {
-        st[col] = snap.docs.map((d) => ({ ...d.data({ serverTimestamps: 'none' }), id: d.id }));
-        parts[col] = {
-          ready: true,
-          pending: snap.docs.filter((d) => d.metadata.hasPendingWrites).length,
-          fromCache: snap.metadata.fromCache,
-        };
-        emit();
-      },
-      (e) => {
-        parts[col].ready = true;
-        st.error = explain(e);
-        emit();
-      },
-    );
-  }
-
   // 從樓下回來、重新打開畫面時，不等 Firebase 自己的重試間隔，馬上重新連線把修改送出去
   const reconnect = async () => {
-    if (document.visibilityState !== 'visible' || !navigator.onLine || st.online) return;
+    if (document.visibilityState !== 'visible' || !navigator.onLine || st.online || !st.user) return;
     await disableNetwork(db);
     await enableNetwork(db);
   };
@@ -159,7 +196,7 @@ export async function createCloudStore(config) {
     },
     /** 不等網路。離線時 commit() 的 promise 要等到連線才會完成，所以這裡不能 await */
     write(ops) {
-      if (!st.canEdit) throw new Error('登入之後才能修改');
+      if (!st.canEdit) throw new Error(st.user ? '這個帳號只能看，不能修改' : '登入之後才能修改');
       st.error = '';
       for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
         const batch = writeBatch(db);
@@ -178,9 +215,9 @@ export async function createCloudStore(config) {
       watchUnsent();
       emit();
     },
-    async signIn(email, password) {
+    async signIn(name, password) {
       try {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        await signInWithEmailAndPassword(auth, toEmail(name), password);
         st.error = '';
       } catch (e) {
         throw new Error(AUTH_ERRORS[e?.code] || `登入失敗：${e?.message || e}`);

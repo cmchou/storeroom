@@ -15,7 +15,7 @@ export const importOps = (d) => [...d.products.map((p) => setDoc('products', p))
 
 /** 登入表單要留住正在打的字，所以只建立一次，不跟著資料更新重畫 */
 export function settingsPage(store) {
-  const email = h('input', { id: 'email', type: 'email', autocomplete: 'username', autocapitalize: 'none', required: true });
+  const email = h('input', { id: 'email', type: 'text', autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', required: true });
   const pass = h('input', { id: 'pass', type: 'password', autocomplete: 'current-password', required: true });
   const err = h('p', { class: 'field-error', role: 'alert' });
   const btn = h('button', { class: 'btn btn-go' }, '登入');
@@ -26,13 +26,13 @@ export function settingsPage(store) {
     try {
       await store.signIn(email.value, pass.value);
       pass.value = '';
-      toast('登入了，可以開始編輯');
+      toast('登入了');
     } catch (x) {
       err.textContent = x.message;
     }
     btn.disabled = false;
-  } }, h('p', { class: 'quiet' }, '沒登入也能看。要新增、修改、刪除才需要登入。'),
-  h('div', { class: 'field' }, h('label', { for: 'email' }, '帳號（email）'), email), h('div', { class: 'field' }, h('label', { for: 'pass' }, '密碼'), pass), err, h('div', {}, btn));
+  } }, h('p', { class: 'quiet' }, '登入之後才看得到庫存和價錢。能不能修改，看用哪個帳號登入。'),
+  h('div', { class: 'field' }, h('label', { for: 'email' }, '帳號'), email), h('div', { class: 'field' }, h('label', { for: 'pass' }, '密碼'), pass), err, h('div', {}, btn));
 
   const account = h('div', {});
   const sync = h('dl', { class: 'facts' });
@@ -65,12 +65,12 @@ export function settingsPage(store) {
 
   let shown = '';
   const update = async (state) => {
-    const mode = state.mode === 'local' ? 'local' : state.user ? 'in' : 'out';
+    const mode = state.mode === 'local' ? 'local' : state.user ? (state.canEdit ? 'edit' : 'view') : 'out';
     if (mode !== shown) {
       shown = mode;
       if (mode === 'local') account.replaceChildren(h('p', {}, '還沒接上雲端資料庫，現在的資料只存在這支手機，家人看不到。'), h('p', { class: 'quiet' }, '接上雲端之後，這裡會變成登入畫面，手機裡的資料可以一次搬上去。'));
       else if (mode === 'out') account.replaceChildren(login);
-      else account.replaceChildren(h('p', {}, `已登入：${state.user.email}`), h('button', { class: 'btn', type: 'button', onclick: () => store.signOut().then(() => toast('登出了'), (x) => toast(x.message)) }, '登出'));
+      else account.replaceChildren(h('p', {}, `已登入：${state.user.name}${state.canEdit ? '（可以修改）' : '（只能看）'}`), h('button', { class: 'btn', type: 'button', onclick: () => store.signOut().then(() => toast('登出了'), (x) => toast(x.message)) }, '登出'));
     }
     importBtn.hidden = !state.canEdit;
     const shell = await offlineReady();

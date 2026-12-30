@@ -8,7 +8,8 @@
     "test": "node --test tests/core.test.mjs",
     "test:e2e": "node tests/e2e.mjs && node tests/cloud-offline.mjs",
     "vendor": "node tools/build-vendor.mjs",
-    "stamp": "node tools/stamp.mjs"
+    "stamp": "node tools/stamp.mjs",
+    "test:sync": "npx -y firebase-tools@14 emulators:exec --project demo-storeroom --only auth,firestore 'node tests/cloud-sync.mjs'"
   },
   "devDependencies": {
     "@fontsource/barlow-condensed": "6.0.1",

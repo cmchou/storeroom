@@ -1,6 +1,6 @@
 // 讓程式在沒網路的地方也打得開：第一次開的時候把所有檔案存進手機，之後都先用手機裡的。
 // VERSION 和 FILES 由 tools/stamp.mjs 產生，改完程式要跑 npm run stamp，手機才會收到新版。
-const VERSION = '9a867f671e';
+const VERSION = '197e4c6436';
 const FILES = [
   "config.js",
   "css/app.css",

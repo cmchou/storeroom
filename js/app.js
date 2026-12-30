@@ -1,5 +1,5 @@
 import { h, icon, toast, confirmBox } from './ui/dom.js';
-import { stockList, priceList, productPage } from './ui/views.js';
+import { loginFirst, stockList, priceList, productPage } from './ui/views.js';
 import { settingsPage, importOps } from './ui/settings.js';
 import { purchaseForm, productForm } from './ui/form.js';
 import { scan } from './ui/scan.js';
@@ -93,6 +93,7 @@ async function scanFlow(notice = '') {
 }
 async function startScan() {
   if (busy) return;
+  if (store.getState().needLogin) return void (location.hash = '#/settings');
   busy = true;
   try {
     await scanFlow();
@@ -136,11 +137,11 @@ function render() {
   } else {
     settings = null;
     // 只有同步狀態變了、內容沒變時不重畫，正在看的圖才不會閃
-    const data = JSON.stringify([key, new Date().toDateString(), page === 'stock' && $('search').value, state.ready, state.canEdit, state.products, state.purchases]);
+    const data = JSON.stringify([key, new Date().toDateString(), page === 'stock' && $('search').value, state.ready, state.needLogin, state.canEdit, state.products, state.purchases]);
     if (data === shownData) return;
     shownData = data;
     const focused = $('view').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') || document.activeElement.textContent : null;
-    const content = page === 'stock' ? stockList(state, $('search').value, act) : page === 'price' ? priceList(state) : productPage(state, id, act);
+    const content = state.needLogin ? loginFirst() : page === 'stock' ? stockList(state, $('search').value, act) : page === 'price' ? priceList(state) : productPage(state, id, act);
     $('view').replaceChildren(...content.filter(Boolean));
     if (focused && !moved) [...$('view').querySelectorAll('button, a')].find((b) => (b.getAttribute('aria-label') || b.textContent) === focused)?.focus({ preventScroll: true });
   }
@@ -152,6 +153,7 @@ function drawStatus(state) {
   let text = '';
   let cls = '';
   if (state.mode === 'local') text = '只存在這支手機';
+  else if (state.needLogin) text = '還沒登入';
   else if (state.pending) {
     text = `${state.pending} 筆還沒上傳`;
     cls = 'wait';

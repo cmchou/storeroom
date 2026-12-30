@@ -30,8 +30,10 @@
 
 ## 誰可以看、誰可以改
 
-- 沒登入：只能看。**只要知道網址就看得到**，不限家人。
-- 登入：可以新增、修改、刪除。名單寫在 `firestore.rules`。
+- 沒登入：什麼都看不到。
+- 家人共用帳號 `family`：只能看。
+- `jamie`：可以新增、修改、刪除。
+- 兩份名單都寫在 `firestore.rules`，密碼只存在 Firebase。
 
 ## 設定
 
@@ -57,6 +59,7 @@
 npm install
 npm start            # http://localhost:8080
 npm test             # 計算邏輯
+npm run test:sync    # Firebase 模擬器：登入、權限、上傳、兩支手機同步（需要 Java 21 以上）
 npm run test:e2e     # 真瀏覽器＋假鏡頭；要指定瀏覽器時加 CHROME=/path/to/chrome
 npm run stamp        # 更新 sw.js 版本
 ```

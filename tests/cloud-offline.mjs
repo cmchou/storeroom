@@ -1,6 +1,6 @@
 // 雲端版的離線測試：登入伺服器是模擬的，Firestore 完全連不上（模擬地下室）。
 // 驗證：離線時能不能改、關掉重開修改還在不在、待上傳的數字對不對、網路「有訊號但不通」時多久能用。
-// 沒有驗證的：真正連上 Firebase 後的上傳，要用 docs/雲端設定.md 最後的步驟在手機上測。
+// 沒有驗證的：真正連上 Firebase 後的上傳，見 cloud-sync.mjs（模擬的 Firebase）和 docs/雲端設定.md 最後的手機測試。
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { serve, OUT } from './helpers.mjs';
@@ -24,6 +24,8 @@ await ctx.route(/googleapis\.com/, async (route) => {
   if (url.includes('accounts:lookup')) return route.fulfill({ json: { users: [{ localId: 'u1', email: 'me@example.com', providerUserInfo: [] }] } });
   return route.fulfill({ json: { id_token: token(exp), access_token: token(exp), refresh_token: 'r', expires_in: '3600', user_id: 'u1' } });
 });
+// 能不能修改要連上 Firestore 才知道，這裡連不上，所以先假裝這支手機以前確認過（真的確認過程在 cloud-sync.mjs 測）
+await ctx.addInitScript(() => location.protocol.startsWith('http') && localStorage.setItem('storeroom.editor', 'u1'));
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
@@ -53,20 +55,20 @@ const addByHand = async (name, qty) => {
 };
 
 try {
-  await step('沒登入：只能看，沒有新增按鈕', async () => {
+  await step('沒登入：看不到庫存，只有登入按鈕', async () => {
     await page.goto(site.url);
-    await page.getByText('登入之後就可以開始登記').waitFor();
+    await page.getByText('家人登入才看得到').waitFor();
     assert.equal(await page.getByRole('button', { name: '沒有條碼，直接新增' }).count(), 0);
   });
   await step('密碼錯有清楚的說明；正確就登入', async () => {
     await page.getByRole('link', { name: '去登入' }).click();
-    await fill('帳號（email）', 'me@example.com');
+    await fill('帳號', 'me@example.com');
     await fill('密碼', 'wrong');
     await page.getByRole('button', { name: '登入' }).click();
     await page.getByText('帳號或密碼不對').waitFor();
     await fill('密碼', 'right');
     await page.getByRole('button', { name: '登入' }).click();
-    await page.getByText('已登入：me@example.com').waitFor();
+    await page.getByText('已登入：me@example.com（可以修改）').waitFor();
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.getByText('可以，程式已經存在手機裡').waitFor();
   });
@@ -113,7 +115,7 @@ try {
     await page.goto(`${site.url}#/settings`);
     await page.getByRole('button', { name: '登出' }).click();
     await page.getByText('還有修改沒上傳').first().waitFor();
-    await page.getByText('已登入：me@example.com').waitFor();
+    await page.getByText('已登入：me@example.com（可以修改）').waitFor();
   });
   await step('沒有程式錯誤', async () => assert.deepEqual(errors, []));
 } catch { /* 已經印出來了 */ } finally {

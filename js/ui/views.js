@@ -40,11 +40,15 @@ function stockRow({ product, mine, exp, left }, canEdit, act) {
     canEdit && left > 0 && h('button', { class: 'btn take', type: 'button', 'aria-label': `取出 1 ${product.stockUnit} ${product.name}`, onclick: () => act.takeOut(product.id) }, '取出 1'));
 }
 
+export const loginFirst = () => [h('div', { class: 'empty' },
+  h('p', { class: 'empty-title' }, '家人登入才看得到'),
+  h('p', {}, '登入一次之後，這支手機就會記住，沒網路也能看。'),
+  h('a', { class: 'btn', href: '#/settings' }, '去登入')), rail()];
+
 function emptyStock(state, act) {
   return [h('div', { class: 'empty' },
     h('p', { class: 'empty-title' }, state.ready ? '架上還沒有東西' : '正在讀取…'),
-    state.ready && h('p', {}, state.canEdit ? '東西搬進儲藏室的時候，按下面的「掃條碼」，填一次規格和價錢就會記住。' : '登入之後就可以開始登記。'),
-    state.ready && !state.canEdit && h('a', { class: 'btn', href: '#/settings' }, '去登入'),
+    state.ready && h('p', {}, state.canEdit ? '東西搬進儲藏室的時候，按下面的「掃條碼」，填一次規格和價錢就會記住。' : '登記之後就會出現在這裡。'),
     state.ready && state.canEdit && h('button', { class: 'btn', type: 'button', onclick: act.addWithoutBarcode }, '沒有條碼，直接新增')), rail()];
 }
 
