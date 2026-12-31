@@ -1,7 +1,8 @@
 import { h, icon } from './dom.js';
 import { lineChart } from './chart.js';
 import { expiryBadge, unitPriceText, perOneText, changeNote } from './parts.js';
-import { stockOf, batches, nextBatch, expiryState, priceStats, unitPrice, compare, specText, showDate, fmt, fmtMoney, fmtPct, perLabel, byDate, hasSpec, previousPurchase } from '../core/calc.js';
+import { PLACES, PLACE_IDS, CATEGORIES, categoryOf, otherPlace } from '../core/places.js';
+import { stockOf, batches, expiryState, priceStats, unitPrice, compare, specText, showDate, fmt, fmtMoney, fmtPct, perLabel, byDate, hasSpec, previousPurchase } from '../core/calc.js';
 
 const of = (state, id) => state.purchases.filter((p) => p.productId === id);
 const byName = (a, b) => a.name.localeCompare(b.name, 'zh-TW');
@@ -9,35 +10,58 @@ const rail = () => h('div', { class: 'rail', 'aria-hidden': 'true' });
 
 /* ---------- 庫存 ---------- */
 
-export function stockList(state, query, act) {
+/** 選看哪個儲藏室、哪一類。只列出現在有用到的分類 */
+function filterBar(state, filter, act) {
+  const used = new Set(state.products.map(categoryOf));
+  const places = [['', '全部'], ...PLACE_IDS.map((id) => [id, PLACES[id].short])];
+  return h('div', { class: 'filters' },
+    h('div', { class: 'seg', role: 'group', 'aria-label': '看哪個儲藏室' }, places.map(([id, name]) =>
+      h('button', { type: 'button', 'aria-pressed': String(filter.place === id), onclick: () => act.setFilter({ place: id }) }, name))),
+    h('select', { 'aria-label': '分類', onchange: (e) => act.setFilter({ category: e.target.value }) },
+      h('option', { value: '' }, '所有分類'),
+      Object.entries(CATEGORIES).filter(([id]) => used.has(id) || filter.category === id).map(([id, c]) => h('option', { value: id, selected: filter.category === id }, c.name))));
+}
+
+export function stockList(state, query, act, filter) {
   const q = query.trim().toLowerCase();
+  const { place, category } = filter;
   const rows = state.products
+    .filter((p) => !category || categoryOf(p) === category)
     .filter((p) => !q || p.name.toLowerCase().includes(q) || p.barcodes.some((c) => c.includes(q)))
     .map((product) => {
       const mine = of(state, product.id);
-      const next = nextBatch(mine);
-      const exp = batches(mine).find((b) => b.left > 0 && b.purchase.expDate)?.purchase.expDate || null;
-      return { product, mine, next, exp, left: stockOf(mine), state: next ? expiryState(exp).state : 'out' };
-    });
+      const live = batches(mine, place || null);
+      const exp = live.find((b) => b.purchase.expDate)?.purchase.expDate || null;
+      const left = live.reduce((n, b) => n + b.left, 0);
+      const where = place ? '' : PLACE_IDS.map((id) => [id, stockOf(mine, id)]).filter(([, n]) => n).map(([id, n], _, all) => PLACES[id].short + (all.length > 1 ? ` ${n}` : '')).join('、');
+      return { product, mine, exp, left, where, state: left ? expiryState(exp).state : 'out' };
+    })
+    .filter((r) => !place || r.left); // 只看一個儲藏室時，不在那裡的就不列
   if (!state.products.length) return emptyStock(state, act);
-  if (!rows.length) return [h('p', { class: 'empty' }, `找不到「${query.trim()}」`)];
+  const bar = filterBar(state, filter, act);
+  if (!rows.length) {
+    const scope = [place && PLACES[place].name, category && `「${CATEGORIES[category].name}」這一類`].filter(Boolean).join('的');
+    return [bar, h('div', { class: 'empty' },
+      h('p', {}, q ? `${scope ? `${scope}裡` : ''}找不到「${query.trim()}」` : `${scope}現在沒有東西`),
+      scope && h('button', { class: 'btn', type: 'button', onclick: () => act.setFilter({ place: '', category: '' }) }, '看全部'))];
+  }
 
   const urgent = rows.filter((r) => r.state === 'expired' || r.state === 'soon').sort((a, b) => (a.exp < b.exp ? -1 : 1));
   const out = rows.filter((r) => r.state === 'out').sort((a, b) => byName(a.product, b.product));
   const rest = rows.filter((r) => !urgent.includes(r) && !out.includes(r)).sort((a, b) => byName(a.product, b.product));
-  const shelf = (title, list) => list.length ? h('section', { class: 'shelf' }, h('h2', {}, title), h('ul', {}, list.map((r) => stockRow(r, state.canEdit, act))), rail()) : null;
-  return [shelf('先用這些', urgent), shelf('架上', rest), shelf('用完了', out)];
+  const shelf = (title, list) => list.length ? h('section', { class: 'shelf' }, h('h2', {}, title), h('ul', {}, list.map((r) => stockRow(r, state.canEdit, act, place))), rail()) : null;
+  return [bar, shelf('先用這些', urgent), shelf('架上', rest), shelf('用完了', out)];
 }
 
-function stockRow({ product, mine, exp, left }, canEdit, act) {
+function stockRow({ product, mine, exp, left, where }, canEdit, act, place) {
   const last = [...mine].sort(byDate).at(-1);
   return h('li', { class: `item ${left ? '' : 'out'}` },
     h('a', { href: `#/p/${product.id}`, class: 'item-main' },
       h('span', { class: 'qty' }, h('b', {}, String(left)), h('small', {}, product.stockUnit)),
       h('span', { class: 'item-text' },
         h('span', { class: 'item-name' }, product.name),
-        h('span', { class: 'item-sub quiet' }, left ? expiryBadge(exp) : null, !(left && exp) && hasSpec(last) && h('span', {}, specText(last)), !left && last?.price > 0 && h('span', {}, `上次 ${fmtMoney(last.price)} 元`)))),
-    canEdit && left > 0 && h('button', { class: 'btn take', type: 'button', 'aria-label': `取出 1 ${product.stockUnit} ${product.name}`, onclick: () => act.takeOut(product.id) }, '取出 1'));
+        h('span', { class: 'item-sub quiet' }, where && h('span', { class: 'where' }, where), left ? expiryBadge(exp) : null, !(left && exp) && hasSpec(last) && h('span', {}, specText(last)), !left && last?.price > 0 && h('span', {}, `上次 ${fmtMoney(last.price)} 元`)))),
+    canEdit && left > 0 && h('button', { class: 'btn take', type: 'button', 'aria-label': `取出 1 ${product.stockUnit} ${product.name}`, onclick: () => act.takeOut(product.id, { place }) }, '取出 1'));
 }
 
 export const loginFirst = () => [h('div', { class: 'empty' },
@@ -77,24 +101,34 @@ export function productPage(state, id, act) {
   if (!product) return [h('div', { class: 'empty' }, h('p', { class: 'empty-title' }, state.ready ? '找不到這個商品' : '正在讀取…'), h('a', { class: 'btn', href: '#/' }, '回庫存'))];
   const mine = of(state, id);
   const left = stockOf(mine);
-  const live = batches(mine).filter((b) => b.left > 0);
+  const live = batches(mine);
+  const cat = CATEGORIES[categoryOf(product)];
   const u = product.stockUnit;
 
   return [
     h('section', { class: 'hero' },
       h('div', { class: 'hero-qty' }, h('b', {}, String(left)), h('span', {}, `${u}在儲藏室`)),
+      h('p', { class: 'quiet' }, cat.note ? `${cat.name}：${cat.note}` : `分類：${cat.name}`),
       state.canEdit && h('div', { class: 'hero-actions' },
         h('button', { class: 'btn btn-big', type: 'button', disabled: !left, onclick: () => act.takeOut(id) }, `取出 1 ${u}`),
         h('button', { class: 'btn btn-go btn-big', type: 'button', onclick: () => act.buyAgain(product) }, '又買了')),
-      live.length > 0 && h('ul', { class: 'batches' }, live.map(({ purchase: p, left: n }, i) => h('li', {},
-        h('span', { class: 'batch-n' }, `${n} ${u}`),
-        h('span', { class: 'batch-t' }, h('span', { class: 'quiet' }, `${showDate(p.buyDate)} 買`), p.expDate ? expiryBadge(p.expDate) : h('span', { class: 'quiet' }, '沒填過期日'), i === 0 && live.length > 1 && h('span', { class: 'badge' }, '先用這批')),
-        state.canEdit && live.length > 1 && h('button', { class: 'btn btn-small', type: 'button', 'aria-label': `從 ${showDate(p.buyDate)} 買的這批取出 1 ${u}`, onclick: () => act.takeOut(id, p.id) }, '取出 1'))))),
+      PLACE_IDS.map((place) => {
+        const here = live.filter((b) => b.place === place);
+        if (!here.length) return null;
+        const { name, short } = PLACES[place];
+        return h('div', { class: 'place' },
+          h('div', { class: 'place-head' }, h('h2', {}, `${name} ${stockOf(mine, place)} ${u}`),
+            state.canEdit && h('button', { class: 'btn btn-small', type: 'button', onclick: () => act.move(id, place) }, `搬 1 ${u}到${PLACES[otherPlace(place)].short}`)),
+          h('ul', { class: 'batches' }, here.map(({ purchase: p, left: n }, i) => h('li', {},
+            h('span', { class: 'batch-n' }, `${n} ${u}`),
+            h('span', { class: 'batch-t' }, h('span', { class: 'quiet' }, `${showDate(p.buyDate)} 買`), p.expDate ? expiryBadge(p.expDate) : h('span', { class: 'quiet' }, '沒填過期日'), i === 0 && here.length > 1 && h('span', { class: 'badge' }, '先用這批')),
+            state.canEdit && live.length > 1 && h('button', { class: 'btn btn-small', type: 'button', 'aria-label': `從${short} ${showDate(p.buyDate)} 買的這批取出 1 ${u}`, onclick: () => act.takeOut(id, { place, purchaseId: p.id }) }, '取出 1')))));
+      })),
     rail(),
     priceSection(product, mine),
     historySection(product, mine, state.canEdit, act),
     state.canEdit && h('div', { class: 'page-actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => act.editProduct(product) }, '修改名稱、單位、條碼'),
+      h('button', { class: 'btn', type: 'button', onclick: () => act.editProduct(product) }, '修改名稱、分類、條碼'),
       h('button', { class: 'btn btn-text-danger', type: 'button', onclick: () => act.deleteProduct(product) }, '刪除商品')),
   ];
 }

@@ -41,7 +41,10 @@ export function createLocalStore() {
         if (op.type === 'set') i < 0 ? list.push(op.doc) : (list[i] = op.doc);
         else if (i < 0) continue;
         else if (op.type === 'delete') list.splice(i, 1);
-        else list[i] = { ...list[i], [op.field]: (list[i][op.field] || 0) + op.by };
+        else {
+          const added = Object.entries(op.by).map(([k, n]) => [k, (list[i][k] || 0) + n]);
+          list[i] = { ...list[i], ...Object.fromEntries(added) };
+        }
       }
       localStorage.setItem(KEY, JSON.stringify(next)); // 存不進去會丟錯，畫面就不會假裝成功
       data = next;

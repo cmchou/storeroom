@@ -1,4 +1,5 @@
 import { specText, unitPrice, byDate } from './calc.js';
+import { CATEGORIES, categoryOf, leftIn } from './places.js';
 
 export const BACKUP_VERSION = 1;
 
@@ -33,13 +34,13 @@ const cell = (v) => {
 
 export function toCsv({ products, purchases }) {
   const name = new Map(products.map((p) => [p.id, p]));
-  const head = ['商品', '條碼', '購買日', '過期日', '數量', '剩下', '單位', '每個價錢', '規格', '單價', '單價單位'];
+  const head = ['商品', '分類', '條碼', '購買日', '過期日', '數量', '樓下剩下', '家裡剩下', '單位', '每個價錢', '規格', '單價', '單價單位'];
   const rows = [...purchases].sort(byDate).map((p) => {
     const product = name.get(p.productId) || {};
     const u = unitPrice(p);
     // 條碼用 ="..." 保住開頭的 0
     const code = p.barcode ? `"=""${String(p.barcode).replaceAll('"', '')}"""` : '';
-    return [cell(product.name), code, cell(p.buyDate), cell(p.expDate), p.qty, Math.max(0, p.remaining), cell(product.stockUnit),
+    return [cell(product.name), product.name ? CATEGORIES[categoryOf(product)].name : '', code, cell(p.buyDate), cell(p.expDate), p.qty, Math.max(0, leftIn(p, 'down')), Math.max(0, leftIn(p, 'home')), cell(product.stockUnit),
       p.price ?? '', cell(specText(p)), u ? Number(u.one.toPrecision(6)) : '', u ? cell(`元/${u.base}`) : ''].join(',');
   });
   return `\ufeff${[head.join(','), ...rows].join('\r\n')}\r\n`;

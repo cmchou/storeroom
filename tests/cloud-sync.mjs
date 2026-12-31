@@ -130,6 +130,27 @@ try {
       await qty(x.page, 3);
     }
   });
+  await step('一支離線搬 1 串到家裡、另一支離線從樓下取出 1 串，連上後樓下 1、家裡 1', async () => {
+    for (const x of [a, c]) await x.ctx.setOffline(true);
+    current = a.page;
+    await a.page.getByRole('link', { name: /測試衛生紙/ }).click();
+    await a.page.getByRole('button', { name: '搬 1 串到家裡' }).click();
+    await a.page.getByRole('heading', { name: '家裡儲藏室 1 串' }).waitFor();
+    await a.page.getByRole('link', { name: '庫存', exact: true }).click();
+    current = c.page;
+    await take(c.page).click();
+    await qty(c.page, 2);
+    for (const x of [a, c]) {
+      await x.ctx.setOffline(false);
+      current = x.page;
+      await status(x.page, '已同步');
+    }
+    for (const x of [a, c, b]) {
+      current = x.page;
+      await qty(x.page, 2);
+      await x.page.getByText('樓下 1、家裡 1').waitFor();
+    }
+  });
   await step('登出後看不到庫存', async () => {
     current = a.page;
     await a.page.goto(`${site.url}#/settings`);

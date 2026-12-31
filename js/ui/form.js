@@ -2,7 +2,9 @@
 import { h, openSheet, confirmBox } from './dom.js';
 import { changeNote, unitPriceText, perOneText } from './parts.js';
 import { UNITS, STOCK_UNITS, localDate, parseNumber, compare, previousPurchase, stockOf, specText, fmt, fmtMoney, totalContent, byDate, showDate, hasSpec } from '../core/calc.js';
+import { PLACES, PLACE_IDS, CATEGORIES, guessCategory, categoryOf, leftIn } from '../core/places.js';
 import { setDoc, removeDoc, newId } from '../store/ops.js';
+import { placePicker, lastPlace, rememberPlace } from './place.js';
 
 let seq = 0;
 function field(label, control, { hint, cls = '' } = {}) {
@@ -21,6 +23,7 @@ function field(label, control, { hint, cls = '' } = {}) {
   return el;
 }
 const select = (options, value) => h('select', {}, options.map((o) => h('option', { value: o, selected: o === value }, o)));
+const categorySelect = (value) => h('select', {}, Object.entries(CATEGORIES).map(([id, c]) => h('option', { value: id, selected: id === value }, c.name)));
 const num = (value, mode = 'decimal') => h('input', { type: 'text', inputmode: mode, autocomplete: 'off', value: value == null ? '' : String(value) });
 
 /**
@@ -29,9 +32,10 @@ const num = (value, mode = 'decimal') => h('input', { type: 'text', inputmode: m
  * @param o.barcode  這次掃到的條碼
  * @param o.purchase 要修改的那一筆；沒有就是新增
  * @param o.onTakeOut 掃到已經有庫存的商品時，可以改成取出
- * 回傳 { saved, again } 或 null
+ * @param o.place 先選好哪個儲藏室；沒給就用上次的
+ * 回傳 { saved, place, again } 或 null
  */
-export function purchaseForm({ store, product = null, barcode = '', purchase = null, onTakeOut = null }) {
+export function purchaseForm({ store, product = null, barcode = '', purchase = null, onTakeOut = null, place = null }) {
   return new Promise((resolve) => {
     let result = null;
     const state = store.getState();
@@ -44,7 +48,10 @@ export function purchaseForm({ store, product = null, barcode = '', purchase = n
     const name = h('input', { type: 'text', autocomplete: 'off', placeholder: '例如 舒潔衛生紙', value: product?.name || '' });
     const stockUnit = select(STOCK_UNITS, product?.stockUnit || '包');
     const qty = num(purchase?.qty ?? 1, 'numeric');
-    const remaining = purchase ? num(Math.max(0, purchase.remaining), 'numeric') : null;
+    const remains = purchase ? PLACE_IDS.map((id) => ({ id, input: num(Math.max(0, leftIn(purchase, id)), 'numeric') })) : null;
+    const where = purchase ? null : placePicker(place || lastPlace());
+    const category = isNew ? categorySelect('other') : null;
+    let categoryTouched = false;
     const price = num(base.price);
     const packs = num(base.packs ?? 1);
     const size = num(base.size);
@@ -67,7 +74,19 @@ export function purchaseForm({ store, product = null, barcode = '', purchase = n
     const fPacks = field('裡面幾入', packs);
     const fSize = field('每入多少', size);
     const fUnit = field('計量單位', unit);
-    const fRemain = remaining && field('現在還剩幾個', remaining, { hint: '數量跟實際對不上時，直接改這裡' });
+    const fRemains = remains?.map((r) => ({ ...r, f: field(`${PLACES[r.id].short}還剩幾個`, r.input) }));
+    const fCategory = isNew && field('分類', category);
+    const categoryNote = h('p', { class: 'hint' });
+    fCategory && fCategory.append(categoryNote);
+    const showCategory = () => {
+      if (!isNew) return;
+      if (!categoryTouched) category.value = guessCategory(name.value) || 'other';
+      categoryNote.textContent = CATEGORIES[category.value].note;
+    };
+    category?.addEventListener('change', () => {
+      categoryTouched = true;
+      showCategory();
+    });
     const fBuy = field('購買日', buyDate);
     const fExp = field('過期日', expDate, { hint: '沒有就留空' });
     const summary = h('div', { class: 'summary', 'aria-live': 'polite' });
@@ -78,6 +97,7 @@ export function purchaseForm({ store, product = null, barcode = '', purchase = n
       buyDate: buyDate.value, expDate: expDate.value || null, createdAt: purchase?.createdAt ?? Date.now(), id: purchase?.id,
     });
     const refresh = () => {
+      showCategory();
       const u = su();
       unitWord.textContent = u;
       fPrice.querySelector('label').textContent = `一${u}多少錢（元）`;
@@ -107,9 +127,10 @@ export function purchaseForm({ store, product = null, barcode = '', purchase = n
       check(fSize, v.size > 0, '請填大於 0 的數字');
       check(fBuy, v.buyDate, '請選購買日');
       check(fExp, !v.expDate || !v.buyDate || v.expDate >= v.buyDate, '過期日比購買日還早，看看是不是選錯年份');
-      if (fRemain) {
-        const r = parseNumber(remaining.value);
-        check(fRemain, Number.isInteger(r) && r >= 0 && r <= v.qty, `請填 0 到 ${v.qty ?? ''} 的整數`);
+      if (fRemains) {
+        const left = fRemains.map(({ input }) => parseNumber(input.value));
+        fRemains.forEach(({ f }, i) => check(f, Number.isInteger(left[i]) && left[i] >= 0 && left[i] <= v.qty, `請填 0 到 ${v.qty ?? ''} 的整數`));
+        if (!bad.length) check(fRemains[1].f, left[0] + left[1] <= v.qty, `這次只買了 ${v.qty} 個，兩邊加起來不能更多`);
       }
       if (bad.length) (bad[0].querySelector('input,select')).focus();
       return !bad.length;
@@ -122,7 +143,7 @@ export function purchaseForm({ store, product = null, barcode = '', purchase = n
       const ops = [];
       let p = product;
       if (isNew) {
-        p = { id: newId(), name: name.value.trim(), stockUnit: stockUnit.value, barcodes: barcode ? [barcode] : [], createdAt: now, updatedAt: now };
+        p = { id: newId(), name: name.value.trim(), stockUnit: stockUnit.value, category: category.value, barcodes: barcode ? [barcode] : [], createdAt: now, updatedAt: now };
         ops.push(setDoc('products', p));
       } else if (barcode && !product.barcodes.includes(barcode)) {
         p = { ...product, barcodes: [...product.barcodes, barcode], updatedAt: now };
@@ -131,8 +152,10 @@ export function purchaseForm({ store, product = null, barcode = '', purchase = n
       const doc = {
         ...(purchase || { id: newId(), productId: p.id, barcode: barcode || null, createdAt: now }),
         qty: v.qty, price: v.price, packs: v.packs, size: v.size, unit: v.unit, buyDate: v.buyDate, expDate: v.expDate,
-        remaining: purchase ? parseNumber(remaining.value) : v.qty,
       };
+      for (const id of PLACE_IDS) {
+        doc[PLACES[id].field] = purchase ? parseNumber(remains.find((r) => r.id === id).input.value) : id === where.value ? v.qty : 0;
+      }
       ops.push(setDoc('purchases', doc));
       try {
         store.write(ops);
@@ -140,7 +163,8 @@ export function purchaseForm({ store, product = null, barcode = '', purchase = n
         formError.textContent = `沒有存成功：${e.message}`;
         return;
       }
-      result = { saved: doc, product: p, again };
+      if (where) rememberPlace(where.value);
+      result = { saved: doc, product: p, place: where?.value, again };
       sheet.close();
     };
 
@@ -158,16 +182,21 @@ export function purchaseForm({ store, product = null, barcode = '', purchase = n
       : null;
 
     const have = product ? stockOf(mine) : 0;
+    const split = PLACE_IDS.map((id) => ({ id, n: stockOf(mine, id) })).filter((x) => x.n > 0).map((x) => `${PLACES[x.id].short} ${x.n}`).join('、');
+    const note = product && !purchase ? CATEGORIES[categoryOf(product)] : null;
     const takeOut = onTakeOut && have > 0
-      ? h('div', { class: 'take-strip' }, h('span', {}, `儲藏室現在有 ${have} ${product.stockUnit}`), h('button', { class: 'btn', type: 'button', onclick: () => { result = { takeOut: true }; sheet.close(); } }, `改成取出 1 ${product.stockUnit}`))
+      ? h('div', { class: 'take-strip' }, h('span', {}, `儲藏室現在有 ${have} ${product.stockUnit}（${split}）`), h('button', { class: 'btn', type: 'button', onclick: () => { result = { takeOut: true }; sheet.close(); } }, `改成取出 1 ${product.stockUnit}`))
       : null;
 
     const form = h('form', { class: 'form', novalidate: true, oninput: refresh, onsubmit: (e) => { e.preventDefault(); save(false); } },
       takeOut, linker,
       isNew ? fName : h('p', { class: 'form-name' }, product.name),
+      note?.note && h('p', { class: 'quiet' }, `${note.name}：${note.note}`),
       barcode && h('p', { class: 'quiet code' }, `條碼 ${barcode}`),
+      fCategory,
+      where && h('div', { class: 'field' }, h('span', { class: 'label' }, '放在哪裡'), where.el),
       h('div', { class: 'cols' }, fQty, isNew ? fStock : null),
-      fRemain,
+      fRemains && h('div', {}, h('div', { class: 'cols' }, fRemains.map((r) => r.f)), h('p', { class: 'hint' }, '數量跟實際對不上，或放錯儲藏室，直接改這裡')),
       h('fieldset', {}, h('legend', {}, !isNew && !purchase && last ? '價錢和規格（先帶出上次的，有變就改）' : '價錢和規格'), fPrice, h('div', { class: 'cols three' }, fPacks, fSize, fUnit), h('p', { class: 'hint' }, '一串 24 包、每包 100 抽，就填 24 和 100。一瓶 1500 ml，就填 1 和 1500。'), summary),
       h('div', { class: 'cols' }, fBuy, fExp),
       formError,
@@ -194,6 +223,7 @@ export function productForm({ store, product }) {
     let codes = [...product.barcodes];
     const fName = field('商品名稱', h('input', { type: 'text', autocomplete: 'off', value: product.name }));
     const fUnit = field('庫存單位', select(STOCK_UNITS.includes(product.stockUnit) ? STOCK_UNITS : [product.stockUnit, ...STOCK_UNITS], product.stockUnit));
+    const fCategory = field('分類', categorySelect(categoryOf(product)));
     const list = h('ul', { class: 'codes' });
     const drawCodes = () => list.replaceChildren(...(codes.length ? codes.map((c) => h('li', {}, h('span', { class: 'code' }, c), h('button', { type: 'button', class: 'btn btn-small', onclick: () => { codes = codes.filter((x) => x !== c); drawCodes(); } }, '移除'))) : [h('li', { class: 'quiet' }, '沒有條碼')]));
     drawCodes();
@@ -204,14 +234,14 @@ export function productForm({ store, product }) {
       fName.setError(n ? '' : '請填商品名稱');
       if (!n) return;
       try {
-        store.write([setDoc('products', { ...product, name: n, stockUnit: fUnit.control.value, barcodes: codes, updatedAt: Date.now() })]);
+        store.write([setDoc('products', { ...product, name: n, stockUnit: fUnit.control.value, category: fCategory.control.value, barcodes: codes, updatedAt: Date.now() })]);
       } catch (x) {
         err.textContent = x.message;
         return;
       }
       result = { saved: true };
       sheet.close();
-    } }, fName, fUnit, h('div', { class: 'field' }, h('span', { class: 'label' }, '條碼'), list, h('p', { class: 'hint' }, '換包裝時會有新條碼。掃到新條碼時選「換了包裝」，就會加到這裡')), err,
+    } }, fName, fCategory, fUnit, h('div', { class: 'field' }, h('span', { class: 'label' }, '條碼'), list, h('p', { class: 'hint' }, '換包裝時會有新條碼。掃到新條碼時選「換了包裝」，就會加到這裡')), err,
     h('div', { class: 'form-actions' }, h('button', { class: 'btn btn-go' }, '存好修改')));
     const sheet = openSheet({ title: '修改商品', body: form, onClose: () => resolve(result) });
   });

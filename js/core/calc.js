@@ -1,4 +1,5 @@
 // 純計算：不碰畫面、不碰資料庫。以後改成手機 App 可以原封不動搬過去。
+import { PLACE_IDS, leftIn } from './places.js';
 
 /** 可以選的計量單位。base＝換算後的基準單位，factor＝1 單位等於幾個基準單位，per＝習慣用「每幾個」來比價 */
 export const UNITS = {
@@ -166,20 +167,22 @@ export const byUseFirst = (a, b) => {
 };
 
 /**
- * 每一批實際還剩多少。
- * 兩支手機都離線、各拿走同一批的最後一串時，同步後 remaining 會是 -1；
- * 多拿的那一串其實是從下一批拿的，所以把負數往後面的批次扣，總數才會對。
+ * 還有剩的每一批：{ purchase, place, left }，先用的排前面。place 不填就是兩個儲藏室都算。
+ * 兩支手機都離線、各拿走同一批的最後一串時，同步後會變成 -1；
+ * 多拿的那一串其實是從同一個儲藏室的下一批拿的，所以把負數往後面的批次扣，總數才會對。
  */
-export function batches(purchases) {
-  const list = [...purchases].sort(byUseFirst).map((purchase) => ({ purchase, left: Math.max(0, purchase.remaining || 0) }));
-  let debt = purchases.reduce((s, p) => s + Math.max(0, -(p.remaining || 0)), 0);
-  for (const b of list) {
-    if (!debt) break;
-    const take = Math.min(debt, b.left);
-    b.left -= take;
-    debt -= take;
-  }
-  return list;
+export function batches(purchases, place = null) {
+  const sorted = [...purchases].sort(byUseFirst);
+  const live = (where) => {
+    let debt = purchases.reduce((s, p) => s + Math.max(0, -leftIn(p, where)), 0);
+    return sorted.map((purchase) => {
+      const have = Math.max(0, leftIn(purchase, where));
+      const take = Math.min(debt, have);
+      debt -= take;
+      return { purchase, place: where, left: have - take };
+    });
+  };
+  return (place ? [place] : PLACE_IDS).flatMap(live).filter((b) => b.left > 0).sort((a, b) => byUseFirst(a.purchase, b.purchase));
 }
-export const stockOf = (purchases) => batches(purchases).reduce((s, b) => s + b.left, 0);
-export const nextBatch = (purchases) => batches(purchases).find((b) => b.left > 0) || null;
+export const stockOf = (purchases, place = null) => batches(purchases, place).reduce((s, b) => s + b.left, 0);
+export const nextBatch = (purchases, place = null) => batches(purchases, place)[0] || null;

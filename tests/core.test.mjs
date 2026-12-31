@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as c from '../js/core/calc.js';
+import { PLACES, categoryOf, guessCategory } from '../js/core/places.js';
 import { normalizeBarcode, checkDigitOk, barcodeProblem } from '../js/core/barcode.js';
 import { toBackup, fromBackup, toCsv } from '../js/core/backup.js';
 
@@ -67,6 +68,28 @@ test('兩支手機離線各拿走最後一串：負數由下一批吸收，總�
   assert.equal(c.nextBatch(list).left, 2);
   assert.equal(c.stockOf([buy({ remaining: -1 })]), 0);
 });
+test('兩個儲藏室分開算；沒分過的舊紀錄都在樓下', () => {
+  const list = [buy({ id: 'old', remaining: 2 }), buy({ id: 'both', remaining: 1, remainingHome: 3, expDate: '2027-05-01' })];
+  assert.equal(c.stockOf(list, 'down'), 3);
+  assert.equal(c.stockOf(list, 'home'), 3);
+  assert.equal(c.stockOf(list), 6);
+  assert.deepEqual(c.batches(list).map((b) => `${b.purchase.id}/${b.place}/${b.left}`), ['both/down/1', 'both/home/3', 'old/down/2']);
+  assert.equal(c.nextBatch([buy({ remaining: 2 })], 'home'), null);
+});
+test('離線多拿的負數只從同一個儲藏室扣，兩邊加起來等於總數', () => {
+  const list = [buy({ id: 'a', remaining: -1, remainingHome: 2, expDate: '2027-01-01' }), buy({ id: 'b', remaining: 3, remainingHome: 0 })];
+  assert.equal(c.stockOf(list, 'down'), 2);
+  assert.equal(c.stockOf(list, 'home'), 2);
+  assert.equal(c.stockOf(list), 4);
+});
+test('分類：選過的優先，沒選過用名稱猜，猜不到算其他', () => {
+  assert.equal(PLACES.down.field, 'remaining');
+  const g = { 舒潔衛生紙: 'supply', 多芬洗髮精: 'clean', 濕紙巾: 'clean', 垃圾袋: 'supply', 礦泉水: 'food', 漂白水: 'clean', 維他命C: 'health', 酒精: 'health', 'OK繃': 'health', 露營椅: '' };
+  for (const [name, want] of Object.entries(g)) assert.equal(guessCategory(name), want, name);
+  assert.equal(categoryOf({ name: '舒潔衛生紙', category: 'other' }), 'other');
+  assert.equal(categoryOf({ name: '舒潔衛生紙' }), 'supply');
+  assert.equal(categoryOf({ name: '露營椅', category: '亂填' }), 'other');
+});
 test('過期狀態', () => {
   const s = (d) => c.expiryState(d, '2026-12-29');
   assert.equal(s('2026-12-28').state, 'expired');
@@ -99,5 +122,7 @@ test('備份可以原樣還原；壞檔會擋下', () => {
   const csv = toCsv({ products: [{ id: 'p', name: '=1+1', stockUnit: '串' }], purchases: data.purchases });
   assert.ok(csv.startsWith('\ufeff'));
   assert.match(csv, /'=1\+1/);
+  assert.equal(csv.split('\r\n')[0].split(',').length, csv.split('\r\n')[1].split(',').length);
+  assert.match(csv, /樓下剩下,家裡剩下/);
   assert.match(csv, /"=""0036000291452"""/);
 });

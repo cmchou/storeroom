@@ -204,7 +204,7 @@ export async function createCloudStore(config) {
           if (op.type === 'set') {
             const { id, ...data } = op.doc;
             batch.set(doc(db, op.col, id), data);
-          } else if (op.type === 'inc') batch.update(doc(db, op.col, op.id), { [op.field]: increment(op.by) });
+          } else if (op.type === 'inc') batch.update(doc(db, op.col, op.id), Object.fromEntries(Object.entries(op.by).map(([k, n]) => [k, increment(n)])));
           else batch.delete(doc(db, op.col, op.id));
         }
         batch.commit().catch((e) => {

@@ -5,38 +5,65 @@ import { purchaseForm, productForm } from './ui/form.js';
 import { scan } from './ui/scan.js';
 import { createStore, dataToMove, markMoved } from './store/index.js';
 import { addTo, deleteProductOps } from './store/ops.js';
-import { batches, stockOf } from './core/calc.js';
+import { batches, stockOf, nextBatch } from './core/calc.js';
+import { PLACES, PLACE_IDS, otherPlace } from './core/places.js';
+import { askPlace } from './ui/place.js';
 
 const $ = (id) => document.getElementById(id);
 let store;
 let settings;
 let busy = false; // 掃描到存檔的流程一次只跑一個
+const filter = { place: '', category: '' }; // 清單現在看哪個儲藏室、哪一類；空字串是全部
 
 /* ---------- 動作 ---------- */
 
 const act = {
-  takeOut(productId, purchaseId) {
-    const state = store.getState();
-    const product = state.products.find((p) => p.id === productId);
-    const list = batches(state.purchases.filter((p) => p.productId === productId));
-    const batch = list.find((b) => b.left > 0 && (!purchaseId || b.purchase.id === purchaseId));
-    if (!product || !batch) return;
-    const id = batch.purchase.id;
-    if (!attempt(() => store.write([addTo('purchases', id, 'remaining', -1)]))) return;
-    const left = stockOf(store.getState().purchases.filter((p) => p.productId === productId));
-    // 雲端版的畫面更新比這行晚一點點，所以自己算剩下幾個
-    const before = list.reduce((n, b) => n + b.left, 0);
-    toast(`取出 1 ${product.stockUnit}${product.name}，剩 ${Math.min(left, before - 1)} ${product.stockUnit}`, {
+  /** 沒指定儲藏室、兩邊又都有的時候，先問從哪裡拿 */
+  async takeOut(productId, { place = null, purchaseId = null } = {}) {
+    const mine = () => store.getState().purchases.filter((p) => p.productId === productId);
+    const product = store.getState().products.find((p) => p.id === productId);
+    if (!product) return;
+    const u = product.stockUnit;
+    let from = place && stockOf(mine(), place) ? place : null;
+    if (!from) {
+      const stocked = PLACE_IDS.map((id) => ({ place: id, n: stockOf(mine(), id) })).filter((x) => x.n > 0);
+      from = stocked.length > 1 ? await askPlace(`從哪裡拿${product.name}？`, stocked.map((x) => ({ place: x.place, text: `有 ${x.n} ${u}` }))) : stocked[0]?.place;
+    }
+    if (!from) return;
+    const list = batches(mine(), from);
+    const batch = list.find((b) => !purchaseId || b.purchase.id === purchaseId);
+    if (!batch) return;
+    const { short, field } = PLACES[from];
+    const { id } = batch.purchase;
+    if (!attempt(() => store.write([addTo('purchases', id, { [field]: -1 })]))) return;
+    // 雲端版的畫面更新比這行晚一點點，所以用拿之前的數量自己減 1
+    const left = list.reduce((n, b) => n + b.left, 0) - 1;
+    toast(`從${short}取出 1 ${u}${product.name}，${short}剩 ${left} ${u}`, {
       label: '復原',
-      run: () => attempt(() => store.write([addTo('purchases', id, 'remaining', 1)])),
+      run: () => attempt(() => store.write([addTo('purchases', id, { [field]: 1 })])),
     });
   },
+  /** 搬 1 個到另一個儲藏室，先搬最快過期的那批 */
+  move(productId, from) {
+    const state = store.getState();
+    const product = state.products.find((p) => p.id === productId);
+    const batch = nextBatch(state.purchases.filter((p) => p.productId === productId), from);
+    if (!product || !batch) return;
+    const to = otherPlace(from);
+    const { id } = batch.purchase;
+    const shift = (a, b) => attempt(() => store.write([addTo('purchases', id, { [PLACES[a].field]: -1, [PLACES[b].field]: 1 })]));
+    if (shift(from, to)) toast(`搬了 1 ${product.stockUnit}${product.name}到${PLACES[to].short}`, { label: '復原', run: () => shift(to, from) });
+  },
+  setFilter(change) {
+    Object.assign(filter, change);
+    render();
+  },
   async buyAgain(product, barcode = '') {
-    const r = await purchaseForm({ store, product, barcode });
+    const r = await purchaseForm({ store, product, barcode, place: filter.place });
     if (r?.saved) await afterSave(r);
   },
   async addWithoutBarcode() {
-    const r = await purchaseForm({ store });
+    const r = await purchaseForm({ store, place: filter.place });
     if (r?.saved) await afterSave(r);
   },
   async editPurchase(product, purchase) {
@@ -66,7 +93,7 @@ function attempt(fn) {
     return false;
   }
 }
-const savedText = ({ saved, product }) => `放進 ${saved.qty} ${product.stockUnit}${product.name}`;
+const savedText = ({ saved, product, place }) => `${PLACES[place].short}放進 ${saved.qty} ${product.stockUnit}${product.name}`;
 async function afterSave(r) {
   if (r.again) return scanFlow(savedText(r));
   toast(savedText(r));
@@ -83,12 +110,12 @@ async function scanFlow(notice = '') {
     else toast(`條碼 ${hit.code} 還沒有登記過`);
     return;
   }
-  let r = await purchaseForm({ store, product, barcode: hit.code, onTakeOut: !!product });
+  let r = await purchaseForm({ store, product, barcode: hit.code, onTakeOut: !!product, place: filter.place });
   if (r?.relink) {
     product = r.relink;
-    r = await purchaseForm({ store, product, barcode: hit.code });
+    r = await purchaseForm({ store, product, barcode: hit.code, place: filter.place });
   }
-  if (r?.takeOut) act.takeOut(product.id);
+  if (r?.takeOut) await act.takeOut(product.id, { place: filter.place });
   if (r?.saved) await afterSave(r);
 }
 async function startScan() {
@@ -137,13 +164,13 @@ function render() {
   } else {
     settings = null;
     // 只有同步狀態變了、內容沒變時不重畫，正在看的圖才不會閃
-    const data = JSON.stringify([key, new Date().toDateString(), page === 'stock' && $('search').value, state.ready, state.needLogin, state.canEdit, state.products, state.purchases]);
+    const data = JSON.stringify([key, new Date().toDateString(), page === 'stock' && [$('search').value, filter], state.ready, state.needLogin, state.canEdit, state.products, state.purchases]);
     if (data === shownData) return;
     shownData = data;
     const focused = $('view').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') || document.activeElement.textContent : null;
-    const content = state.needLogin ? loginFirst() : page === 'stock' ? stockList(state, $('search').value, act) : page === 'price' ? priceList(state) : productPage(state, id, act);
+    const content = state.needLogin ? loginFirst() : page === 'stock' ? stockList(state, $('search').value, act, filter) : page === 'price' ? priceList(state) : productPage(state, id, act);
     $('view').replaceChildren(...content.filter(Boolean));
-    if (focused && !moved) [...$('view').querySelectorAll('button, a')].find((b) => (b.getAttribute('aria-label') || b.textContent) === focused)?.focus({ preventScroll: true });
+    if (focused && !moved) [...$('view').querySelectorAll('button, a, select')].find((b) => (b.getAttribute('aria-label') || b.textContent) === focused)?.focus({ preventScroll: true });
   }
   if (moved) scrollTo(0, 0);
 }

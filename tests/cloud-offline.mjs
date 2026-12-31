@@ -77,7 +77,7 @@ try {
     await page.getByRole('link', { name: '庫存' }).click();
     await addByHand('舒潔衛生紙', 4);
     await page.getByRole('button', { name: '取出 1 串 舒潔衛生紙' }).click();
-    await page.getByText('取出 1 串舒潔衛生紙，剩 3 串').waitFor();
+    await page.getByText('從樓下取出 1 串舒潔衛生紙，樓下剩 3 串').waitFor();
     await status('2 筆還沒上傳');
     await page.getByText('修改都存在手機裡了').waitFor();
     await page.screenshot({ path: `${OUT}/10-cloud-offline.png` });
@@ -110,6 +110,16 @@ try {
     assert.ok(ms < 6000, `${ms} ms 太久`);
     await page.getByRole('button', { name: '取出 1 串 舒潔衛生紙' }).click();
     await page.getByText('剩 1 串').waitFor();
+  });
+  await step('離線搬 1 串到家裡，重開還在', async () => {
+    await page.goto(`${site.url}#/`);
+    await page.getByRole('link', { name: /舒潔衛生紙/ }).click();
+    await page.getByRole('button', { name: '搬 1 串到家裡' }).click();
+    await page.getByRole('heading', { name: '家裡儲藏室 1 串' }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: /^樓下儲藏室/ }).count(), 0);
+    await page.waitForTimeout(500);
+    await page.reload();
+    await page.getByRole('heading', { name: '家裡儲藏室 1 串' }).waitFor({ timeout: 15000 });
   });
   await step('還有修改沒上傳時不能登出，免得卡住', async () => {
     await page.goto(`${site.url}#/settings`);
